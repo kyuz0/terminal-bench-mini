@@ -361,7 +361,9 @@ Record variant identity in three separate fields:
 
 Do not combine these fields or pass a complete model filename as any of them.
 They are stored separately, included in run identity, and exposed as separate
-results-explorer filters. Legacy exported metadata containing `model_tag` is
+results-explorer filters.
+
+Use `--reasoning-effort high` to send an explicit reasoning setting through Harbor. The selected value is retained in the evaluation profile, retries and replay commands; omitting it preserves the endpoint default. Legacy exported metadata containing `model_tag` is
 read as quantization during migration, but new commands and exports do not use
 that field.
 

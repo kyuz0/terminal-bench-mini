@@ -493,6 +493,7 @@ def evaluation_profile(
     context_length: int,
     agent_timeout_seconds: int,
     suite: dict[str, Any] | None = None,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     profile = {
         "benchmark": "Terminal-Bench-Local",
@@ -517,6 +518,8 @@ def evaluation_profile(
         "agent_timeout_seconds": agent_timeout_seconds,
         "model_request_timeout_seconds": agent_timeout_seconds,
     }
+    if reasoning_effort is not None:
+        profile["agent"]["reasoning_effort"] = reasoning_effort
     if suite:
         profile["suite"] = suite
     else:
@@ -609,6 +612,7 @@ def build_config(
     keep_containers: bool,
     dataset_groups: list[tuple[Path, list[str]]] | None = None,
     model_request_timeout_seconds: int | None = None,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     datasets = (
         [
@@ -649,6 +653,7 @@ def build_config(
                     "model_info": {"max_input_tokens": context_length},
                     "llm_kwargs": {
                         "api_key": api_key,
+                        **({"reasoning_effort": reasoning_effort} if reasoning_effort is not None else {}),
                         **(
                             {"timeout": model_request_timeout_seconds}
                             if model_request_timeout_seconds is not None
@@ -2102,6 +2107,7 @@ def retry_failed(args: argparse.Namespace) -> int:
         keep_containers=args.keep_containers,
         dataset_groups=task_groups,
         model_request_timeout_seconds=profile.get("model_request_timeout_seconds"),
+        reasoning_effort=(profile.get("agent") or {}).get("reasoning_effort"),
     )
     print(f"Results:            {model_dir}")
     print(f"Failed tasks:       {len(pending)}")
@@ -3223,6 +3229,7 @@ def rerun_arguments(campaign: dict[str, Any]) -> list[str]:
         ("--quant", None if campaign.get("quant") == "unspecified" else campaign.get("quant")),
         ("--inference-profile", None if campaign.get("inference_profile") == "default" else campaign.get("inference_profile")),
         ("--tag", meta.get("tag") or profile.get("tag")),
+        ("--reasoning-effort", (profile.get("agent") or {}).get("reasoning_effort")),
     )
     for flag, value in optional_values:
         if value:
@@ -3361,6 +3368,8 @@ def add_result_args(parser: argparse.ArgumentParser) -> None:
         help="Deprecated alias for --backend-version; valid only with --backend rocm",
     )
     parser.add_argument("--inference-profile")
+    parser.add_argument("--reasoning-effort", choices=["none", "minimal", "low", "medium", "high", "xhigh"],
+                        help="Pass an explicit reasoning effort to the model through Harbor")
     parser.add_argument(
         "--tag",
         help="Optional non-quant, non-profile variant label",
@@ -3682,6 +3691,7 @@ def main(argv: list[str] | None = None) -> int:
             context_length=context_length,
             agent_timeout_seconds=args.agent_timeout,
             suite=suite_identity,
+            reasoning_effort=args.reasoning_effort,
         )
         profile_hash = result_store.evaluation_profile_hash(profile)
         results_root = args.results_dir.resolve()
@@ -3756,6 +3766,7 @@ def main(argv: list[str] | None = None) -> int:
             keep_containers=args.keep_containers,
             dataset_groups=suite.grouped_tasks(tasks),
             model_request_timeout_seconds=args.agent_timeout,
+            reasoning_effort=args.reasoning_effort,
         )
         print(
             f"Suite:              {suite.id} {suite.version} "
