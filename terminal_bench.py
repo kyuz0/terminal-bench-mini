@@ -651,9 +651,9 @@ def build_config(
                     "enable_summarize": True,
                     "proactive_summarization_threshold": SUMMARIZATION_FREE_TOKENS,
                     "model_info": {"max_input_tokens": context_length},
+                    **({"reasoning_effort": reasoning_effort} if reasoning_effort is not None else {}),
                     "llm_kwargs": {
                         "api_key": api_key,
-                        **({"reasoning_effort": reasoning_effort} if reasoning_effort is not None else {}),
                         **(
                             {"timeout": model_request_timeout_seconds}
                             if model_request_timeout_seconds is not None

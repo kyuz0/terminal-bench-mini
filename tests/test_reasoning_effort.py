@@ -10,11 +10,12 @@ class ReasoningEffortTests(unittest.TestCase):
                       model="model", endpoint="http://localhost:8080/v1", api_key="local",
                       concurrency=1, context_length=1048576, agent_timeout_seconds=10800,
                       keep_containers=False)
-        default = terminal_bench.build_config(**kwargs)["agents"][0]["kwargs"]["llm_kwargs"]
-        explicit = terminal_bench.build_config(**kwargs, reasoning_effort="high")["agents"][0]["kwargs"]["llm_kwargs"]
+        default = terminal_bench.build_config(**kwargs)["agents"][0]["kwargs"]
+        explicit = terminal_bench.build_config(**kwargs, reasoning_effort="high")["agents"][0]["kwargs"]
         self.assertNotIn("reasoning_effort", default)
         self.assertEqual(explicit["reasoning_effort"], "high")
-        self.assertNotIn("max_tokens", explicit)
+        self.assertNotIn("reasoning_effort", explicit["llm_kwargs"])
+        self.assertNotIn("max_tokens", explicit["llm_kwargs"])
 
     def test_effort_changes_frozen_profile_identity(self):
         kwargs = dict(tasks_dir=Path("/unused"), model="model", model_metadata={},
