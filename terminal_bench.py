@@ -316,6 +316,8 @@ def load_suite(value: str | Path | None, tasks_dir: Path | None = None) -> Suite
         suite = SuiteManifest.load(path)
     except SuiteManifestError as exc:
         raise RunnerError(str(exc)) from exc
+    if suite.id == "hard3":
+        raise RunnerError("HARD-3 requires Pi and fixed repetitions. Use python -m hard3 instead.")
     core_path = (SUITES_DIR / f"{DEFAULT_SUITE}.json").resolve()
     if path.resolve() == core_path:
         for tier in TIERS:

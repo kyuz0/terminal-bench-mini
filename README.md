@@ -1,9 +1,11 @@
 # Terminal-Bench-Local
 
 **Terminal-Bench-Local** provides versioned, computing-focused suites for
-evaluating local models and quantizations. **Core-19 is the current benchmark
+evaluating local models and quantizations. **Core-19 is the default benchmark
 for new comparisons**. The superseded 20-task suite remains available only for
 explicit reproduction of older runs.
+
+For repeated trials with Pi, use [HARD-3](hard3/README.md). It measures success rates and token use on three tasks independently of Core-19. [DeepSeek V4.1 Flash results and downloads](https://kyuz0.github.io/terminal-bench-mini/hard-3/deepseek-v4-1-flash/).
 
 ## Core-19 task mix
 
