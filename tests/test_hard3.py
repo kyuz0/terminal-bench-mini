@@ -146,6 +146,8 @@ class Hard3(TestCase):
 
         for path, content in build().items():
             self.assertEqual(path.read_text(), content)
+            if path.suffix == ".html":
+                self.assertNotRegex(content, r"\b(?:September|October|December)\b")
         rows = load("trials.csv")
         groups = group(rows)
         for v, total in zip(("Original", "1017", "1214"), (19, 25, 51)):

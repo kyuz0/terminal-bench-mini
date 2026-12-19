@@ -96,7 +96,7 @@ def build():
     require(
         [dict(version="1214", **r, lower_bound="0") for r in load("1214-curated.csv")]
         == [r for r in rows if r["version"] == "1214"],
-        "December download mismatch",
+        "1214 download mismatch",
     )
     groups = group(rows)
     summary = []
@@ -144,21 +144,21 @@ def build():
         ]
         for r in rows
     ]
-    body = f"""<p>Across 95 trials, full precision went from 0/3 on Coq in both September and October to 3/3 in December. On GPT-2, all three releases passed every full precision attempt. December used 20.5% fewer tokens per run than October.</p>
-<p><a href="trials.csv">All 95 trials</a> · <a href="1214-curated.csv">December only</a> · <a href="summary.csv">Summary CSV</a> · <a href="profiles.json">Model settings</a></p>
+    body = f"""<p>At full precision, 1214 solved Coq in 3/3 runs. Both 0910 and 1017 scored 0/3. All three checkpoints passed every GPT-2 run, but 1214 used 20.5% fewer tokens per run than 1017.</p>
+<p><a href="trials.csv">All 95 trials</a> · <a href="1214-curated.csv">1214 only</a> · <a href="summary.csv">Summary CSV</a> · <a href="profiles.json">Model settings</a></p>
 <h2>Passes and generated tokens</h2>
 <p>Mean and median include every eligible attempt. Tokens per solution divide the total output, including failures, by the number of passes. A ≥ marks incomplete usage. With zero passes the ratio is undefined.</p>
-{table(["Release", "Setup", "Task", "Passes", "Mean", "Median", "Per solution"], data)}
-<details><summary>Explore all 95 trials</summary>{table(["Release", "Setup", "Task", "Trial", "Outcome", "Tokens", "Minutes", "Turns", "Tools"], trials)}</details>
+{table(["Checkpoint", "Setup", "Task", "Passes", "Mean", "Median", "Per solution"], data)}
+<details><summary>Explore all 95 trials</summary>{table(["Checkpoint", "Setup", "Task", "Trial", "Outcome", "Tokens", "Minutes", "Turns", "Tools"], trials)}</details>
 <h2>How to read the data</h2>
-<p>Original means September 0910. The 19 September and 25 October records are historical samples. Full precision ran via Cloud / OpenRouter, and DwarfStar ran Q2 on a 192 GB Gorgon Halo. The <a href="profiles.json">settings</a> record the different context windows and the weight links for each setup.</p>
-<p>December 1214 used the <a href="../">HARD-3 Pi protocol</a> on two 192 GB Gorgon Halos for vLLM-AMD, one for each of DwarfStar and Gufo, and four 32 GB Radeon AI PRO R9700 GPUs for Maya. The 51 eligible trials include four GPT-2 results for Gufo. Trial IDs retain their original numbering.</p>
+<p>The CSV label <code>Original</code> identifies checkpoint 0910. The study includes 19 trials for 0910 and 25 for 1017. For both checkpoints, full precision ran via Cloud / OpenRouter and DwarfStar ran Q2 on a 192 GB Gorgon Halo. The <a href="profiles.json">settings</a> record the different context windows and the weight links for each setup.</p>
+<p>The 51 trials for checkpoint 1214 used the <a href="../">HARD-3 Pi protocol</a> on two 192 GB Gorgon Halos for vLLM-AMD, one for each of DwarfStar and Gufo, and four 32 GB Radeon AI PRO R9700 GPUs for Maya. These include four GPT-2 trials for Gufo. Trial IDs retain their original numbering.</p>
 <p>Only verified passes count. A confirmed agent loop counts as a miss. One Q2 GPT-2 pass was verified separately on the identical saved submission. The <a href="receipts.csv">result hashes and usage details</a> identify it. The download supports recalculating the results. It omits private sessions and submitted code.</p>
 <p>Generated tokens include reasoning once and recorded compaction output. Minutes measure agent execution. Turns count assistant messages, and tools count tool calls. Peak context is the largest reported sum of input, cached reads and writes, and output for one reply.</p>
 <p>The summary includes the mean for passes alone and 95% Wilson intervals for each observed pass rate. Small samples on a single problem have limited predictive value. <a href="{SOURCE}/study.py">Calculation code</a></p>"""
     intro = f"""<p>HARD-3 measures how consistently a model solves three Terminal-Bench tasks and how much output it generates in the process.</p>
 <h2><a href="deepseek-v4-1-flash/">DeepSeek V4.1 Flash</a></h2>
-<p>Compare September, October and December across 95 trials at full precision and with DwarfStar Q2, Gufo UD-IQ2_XXS and Maya UD-IQ1_M.</p>
+<p>Compare checkpoints 0910, 1017 and 1214 across 95 trials at full precision and with DwarfStar Q2, Gufo UD-IQ2_XXS and Maya UD-IQ1_M.</p>
 <h2>Repeat the benchmark</h2>
 {table(["Task", "Work", "Trials"], [["Heap", "Debug C++ memory allocation", 5], ["GPT-2", "Write compact inference code in C", 5], ["Coq", "Complete a formal proof", 3]])}
 <p>Run all 13 trials in order, even after a pass. Each starts in a fresh workspace with Pi 0.99.2 and Harbor 0.20.0. Only a verifier reward of 1 passes. The primary results are passes per task, mean generated tokens per attempt and total generated tokens per verified solution.</p>

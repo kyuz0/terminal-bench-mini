@@ -10,11 +10,11 @@ HARD-3 compares checkpoints and quants by repeating three [Terminal-Bench tasks]
 
 Each setup runs all 13 trials sequentially, including the remaining repetitions after a pass. Report passes per task and actual denominators. The total weights Heap and GPT-2 more heavily than Coq. It measures consistency on these three problems. It cannot establish a general ranking.
 
-## Reproduce the December protocol
+## Reproduce the protocol for checkpoint 1214
 
 Use a dedicated Linux machine with rootless Podman, podman-compose, uv and network access for images and Pi installation. The measured setup uses host networking. Run only on an isolated test host where tasks can safely reach local services. Keep credentials off the host. The runner binds job data and checks actual mounts before Pi starts.
 
-Start one local OpenAI-compatible server separately. Use the advertised model ID and a 524,288-token window. The runner supports the December vLLM-AMD, DwarfStar, Gufo and Maya profiles. Check server-side weights, DSpark, reasoning support, output fitting and replay against the [reference settings](../docs/hard-3/deepseek-v4-1-flash/profiles.json). The endpoint check can verify the model ID and context length. It cannot inspect the weights or engine flags behind the API.
+Start one local OpenAI-compatible server separately. Use the advertised model ID and a 524,288-token window. The runner supports the vLLM-AMD, DwarfStar, Gufo and Maya profiles used for 1214. Check server-side weights, DSpark, reasoning support, output fitting and replay against the [reference settings](../docs/hard-3/deepseek-v4-1-flash/profiles.json). The endpoint check can verify the model ID and context length. It cannot inspect the weights or engine flags behind the API.
 
 From the repository root, adapt the example to the running server. Record exact engine and weight revisions, hardware, backend and inference options. Use an unused output directory and one runner per endpoint.
 
