@@ -141,6 +141,24 @@ class Hard3(TestCase):
         with self.assertRaisesRegex(terminal_bench.RunnerError, "requires Pi"):
             terminal_bench.load_suite(r.HERE / "suite.json")
 
+    def test_explorer_matches_published_trials(self):
+        from hard3.study import STUDY, group, load, metrics
+
+        data = json.loads((STUDY / "explorer.json").read_text())
+        groups = group(load("trials.csv"))
+        receipts = group(load("receipts.csv"))
+        for setup in data["setups"]:
+            for task, result in setup["results"].items():
+                key = (setup["version"], setup["setup"], task)
+                trials = groups.pop(key)
+                for field, value in metrics(trials).items():
+                    self.assertEqual(result[field], value, (key, field))
+                evidence = {item["trial"]: item for item in receipts.pop(key)}
+                ordered = sorted(trials, key=lambda t: int(t["trial"]))
+                self.assertEqual(result["runs"], [{**t, **evidence[t["trial"]]} for t in ordered])
+        self.assertFalse(groups)
+        self.assertFalse(receipts)
+
     def test_curated_release(self):
         from hard3.study import build, group, load, metrics
 

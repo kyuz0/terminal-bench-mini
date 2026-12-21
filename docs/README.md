@@ -1,8 +1,20 @@
 # Results explorer
 
 `docs/` is a dependency-free static results explorer intended for GitHub Pages.
-It reads `data.json` in the browser and does not require an API, database, or
-application server.
+The root opens Core-19 and `hard-3/` opens the repeated Pi trials. The two
+views load their own data on demand. Core-19 reads `data.json`. HARD-3 reads
+`hard-3/deepseek-v4-1-flash/explorer.json`, generated alongside the static
+fallback pages and summary CSV. Neither view requires an application server.
+
+Run `python3 -m hard3.study` from the repository root after changing the shared
+`docs/index.html` shell or the curated study. The renderer uses the same
+published trials and receipts as the downloads. It never starts inference.
+
+Core-19 shows the final score across the 19 tasks and separates incomplete
+runs. Select a task mark for its attempts, or filter to one task to see its
+outcome and duration for every setup. In HARD-3, time limits use the mean
+agent time of successful trials for each selected task. Token cost per
+solution includes all eligible trials. No passes means there is no estimate.
 
 Regenerate the current Core-19 dataset whenever committed benchmark results
 change:

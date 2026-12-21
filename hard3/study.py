@@ -1,6 +1,7 @@
 """Render the public study from the curated measurements. No model access."""
 
 import csv
+import json
 from collections import defaultdict
 from html import escape
 from io import StringIO
@@ -64,12 +65,20 @@ def table(headers, data):
 
 
 def page(title, body, up):
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} | Terminal Bench Mini</title><link rel="stylesheet" href="{up}study.css"></head>
-<body><main><header><a href="{up}../">Terminal Bench Mini</a> / <a href="{up}./">HARD-3</a></header>
-<h1>{title}</h1>{body}</main></body></html>
-"""
+    # Share the explorer shell while retaining the static study without JS.
+    shell = (ROOT.parent / "index.html").read_text()
+    prefix = up + "../"
+    for asset in ("app.js", "styles.css", "favicon.svg"):
+        shell = shell.replace(f'"{asset}"', f'"{prefix}{asset}"')
+    shell = shell.replace("<body>", '<body data-suite="hard">')
+    shell = shell.replace("<title>Terminal Bench Mini", f"<title>{title}")
+    start = shell.index("<noscript>")
+    end = shell.index("</noscript>") + len("</noscript>")
+    return (
+        shell[:start]
+        + f'<noscript><link rel="stylesheet" href="{up}study.css"><h2>{title}</h2>{body}</noscript>'
+        + shell[end:].replace('<p role="status">Loading results…</p>', "")
+    )
 
 
 def build():
@@ -98,14 +107,22 @@ def build():
         == [r for r in rows if r["version"] == "1214"],
         "1214 download mismatch",
     )
+    by_trial = {key(r): r for r in receipts}
     groups = group(rows)
     summary = []
     data = []
     for setup in profiles["setups"]:
         v, n = setup["version"], setup["setup"]
+        setup["results"] = {}
         for t, label in TASKS.items():
-            m = metrics(groups.pop((v, n, t)))
-            summary.append(dict(version=v, setup=n, task=t, **m))
+            trials = sorted(groups.pop((v, n, t)), key=lambda r: int(r["trial"]))
+            m = metrics(trials)
+            row = dict(version=v, setup=n, task=t, **m)
+            summary.append(row)
+            setup["results"][t] = {
+                **row,
+                "runs": [{**r, **by_trial[key(r)]} for r in trials],
+            }
 
             def amount(field, m=m):
                 return (
@@ -165,6 +182,7 @@ def build():
 <p>The reference profile uses high thinking and a 524,288-token window. Setup and verification each get one hour. Agent execution has no time limit. Budget hours to days for one configuration.</p>
 <p><a href="{SOURCE}">Installation and commands</a> · <a href="{SOURCE}/suite.json">Task revisions</a> · <a href="{SOURCE}/profile.json">Pi profile</a></p>"""
     return {
+        STUDY / "explorer.json": json.dumps(profiles, ensure_ascii=False, indent=2) + "\n",
         ROOT / "index.html": page("Terminal Bench Mini HARD-3", intro, ""),
         STUDY / "index.html": page("DeepSeek V4.1 Flash", body, "../"),
         STUDY / "summary.csv": buf.getvalue(),

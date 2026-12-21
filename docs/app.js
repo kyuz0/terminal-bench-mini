@@ -1,786 +1,628 @@
 "use strict";
-
-const state = {
-  data: null,
-  selectedModels: new Set(),
-  filters: {
-    search: "",
-    model: "",
-    quant: "",
-    profile: "",
-    tag: "",
-    platform: "",
-    engine: "",
-    backend: "",
-    status: "",
-    difficulty: "",
-    sort: "task",
-  },
-};
-
-const elements = {
-  loading: document.querySelector("#loading"),
-  error: document.querySelector("#load-error"),
-  content: document.querySelector("#app-content"),
-  introFacts: document.querySelector("#intro-facts"),
-  timestamp: document.querySelector("#data-timestamp"),
-  search: document.querySelector("#search"),
-  model: document.querySelector("#model-filter"),
-  quant: document.querySelector("#quant-filter"),
-  profile: document.querySelector("#profile-filter"),
-  tag: document.querySelector("#tag-filter"),
-  platform: document.querySelector("#platform-filter"),
-  engine: document.querySelector("#engine-filter"),
-  backend: document.querySelector("#backend-filter"),
-  status: document.querySelector("#status-filter"),
-  difficulty: document.querySelector("#difficulty-filter"),
-  sort: document.querySelector("#sort-tasks"),
-  summary: document.querySelector("#active-summary"),
-  modelGrid: document.querySelector("#model-grid"),
-  comparison: document.querySelector("#run-comparison"),
-  matrix: document.querySelector("#task-matrix"),
-  dialog: document.querySelector("#detail-dialog"),
-  dialogKicker: document.querySelector("#dialog-kicker"),
-  dialogTitle: document.querySelector("#dialog-title"),
-  dialogContent: document.querySelector("#dialog-content"),
-};
-
-function escapeHtml(value) {
-  return String(value ?? "")
+const $ = (s) => document.querySelector(s),
+  fmt = (n) => Math.round(n).toLocaleString("en-US");
+const esc = (v) =>
+  String(v ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
+    .replaceAll('"', "&quot;");
+const opts = (o, k) =>
+  Object.entries(o)
+    .map(([v, s]) => `<option value="${esc(v)}" ${v === k ? "selected" : ""}>${esc(s)}</option>`)
+    .join("");
+const link = (url, s) =>
+  /^https?:\/\//.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${s} ↗</a>` : "";
+const repo = "https://github.com/kyuz0/terminal-bench-mini";
+const hTasks = { heap: "Heap", gpt2: "GPT-2", coq: "Coq" },
+  targets = { heap: 5, gpt2: 5, coq: 3 };
+const metrics = {
+  pass: "Pass counts",
+  time: "Mean time per pass",
+  mean_tokens: "Mean tokens per trial",
+  tokens_per_solution: "Tokens per solution",
+};
+const mCore = { duration: "Run time", tokens: "Output tokens", first: "First pass" };
+const labels = {
+  pass: "Passed",
+  verifier_failure: "Failed",
+  agent_hang: "Agent loop",
+  passed: "Passed",
+  "agent-timeout": "Timeout",
+  "harness-error": "Harness error",
+  "endpoint-stall": "Endpoint stall",
+  "verifier-failure": "Failed",
+};
+const base = new URL(".", document.currentScript.src);
+const pub = new URL("hard-3/deepseek-v4-1-flash/", base).href;
+let CORE = [],
+  HARD = [],
+  PROFILE,
+  TASKS = [],
+  taskInfo = {},
+  hardName,
+  generation = 0;
+async function loadSuite(isHard) {
+  if (isHard ? HARD.length : CORE.length) return;
+  const response = await fetch(isHard ? pub + "explorer.json" : new URL("data.json", base));
+  if (!response.ok) throw Error(String(response.status));
+  const data = await response.json();
+  if (isHard) {
+    hardName = data.model;
+    PROFILE = data["1214"];
+    HARD = data.setups;
+    prepareHard(data.historical);
+  } else {
+    TASKS = data.tasks.map((t) => t.id);
+    taskInfo = Object.fromEntries(data.tasks.map((t) => [t.id, t]));
+    CORE = data.models;
+    prepareCore();
+  }
 }
-
-function formatNumber(value) {
-  if (value === null || value === undefined) return "not recorded";
-  return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+function minText(n) {
+  if (n == null) return "n/a";
+  if (n < 59.5) {
+    const seconds = Math.round(n * 60);
+    return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+  }
+  let mins = Math.round(n);
+  return mins >= 60 ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m` : `${mins}m`;
 }
-
-function formatExactNumber(value) {
-  if (value === null || value === undefined) return "not recorded";
-  return new Intl.NumberFormat("en").format(value);
+function hardware(s) {
+  if (/gorgon/i.test(s) && !s.includes("×")) return "Gorgon Halo";
+  return s
+    .replace("4 x AMD Radeon AI PRO", "4 ×")
+    .replace("dual-r9700", "2 × R9700")
+    .replace("AMD Strix Halo", "Strix Halo")
+    .replace("1 × ", "")
+    .replace("Radeon AI PRO ", "");
 }
-
-function formatBytes(value) {
-  if (!value) return "not recorded";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
-  return `${(value / 1024 ** index).toFixed(index > 2 ? 1 : 0)} ${units[index]}`;
+function prepareCore() {
+  for (const m of CORE) {
+    m.results = Object.fromEntries(m.results.map((r) => [r.taskId, r]));
+    m.quant ||= "Unspecified";
+    m.inferenceProfile ||= "Not recorded";
+    m.tag ||= "No tag";
+    m.key = m.id;
+    m.hw = hardware(m.platform.name);
+    m.eng = m.engine === "gufo" ? "Gufo" : m.engine;
+    m.title = m.name;
+    m.label = m.quant + " · " + m.eng;
+    m.api = m.backend?.toLowerCase() === "rocm" ? "ROCm" : m.backend;
+    m.duration = m.totalDurationMs / 60000;
+  }
 }
-
-function formatDuration(milliseconds) {
-  if (milliseconds === null || milliseconds === undefined) return "not recorded";
-  let seconds = Math.max(0, Math.round(milliseconds / 1000));
-  const days = Math.floor(seconds / 86400);
-  seconds %= 86400;
-  const hours = Math.floor(seconds / 3600);
-  seconds %= 3600;
-  const minutes = Math.floor(seconds / 60);
-  seconds %= 60;
-  const parts = [];
-  if (days) parts.push(`${days}d`);
-  if (hours) parts.push(`${hours}h`);
-  if (minutes) parts.push(`${minutes}m`);
-  if (seconds || parts.length === 0) parts.push(`${seconds}s`);
-  return parts.slice(0, 3).join(" ");
+function prepareHard(historical) {
+  for (const m of HARD) {
+    m.version = historical[m.version] || m.version;
+    m.key = m.version + "-" + m.setup.replaceAll(" ", "-");
+    m.eng = m.engine || m.setup.split(" with ")[1] || "OpenRouter";
+    m.hw = hardware(m.hardware);
+    m.title = m.version;
+    m.precision = m.setup.split(" with ")[0];
+    m.label = m.precision + (m.eng === "OpenRouter" ? "" : " · " + m.eng);
+    for (const s of Object.values(m.results)) {
+      const passed = s.runs.filter((a) => a.outcome === "pass");
+      s.time = passed.length
+        ? passed.reduce((acc, a) => acc + Number(a.agent_minutes), 0) / passed.length
+        : null;
+    }
+  }
 }
-
-function formatPercent(rate) {
-  return `${(Number(rate || 0) * 100).toFixed(0)}%`;
+const matrix = Object.keys(hTasks);
+for (const [id, n] of [
+  ["hard", 13],
+  ["core", 19],
+])
+  $("#" + id + " .symbol").innerHTML = "<span></span>".repeat(n);
+let state, hard, models, met, focus, sort, dir, focusBefore;
+const params = () => new URLSearchParams(location.hash.slice(1));
+const get = (k) => state.get(k) || "";
+function set(changes, replace = false) {
+  for (const [k, v] of Object.entries(changes))
+    if (v == null || v === "") state.delete(k);
+    else state.set(k, v);
+  history[replace ? "replaceState" : "pushState"](null, "", "#" + state);
 }
-
-function scoreTone(rate) {
-  const percentage = Number(rate || 0) * 100;
-  if (percentage >= 80) return "good";
-  if (percentage >= 50) return "watch";
-  return "low";
+const filterNames = [
+  "q",
+  "model",
+  "engine",
+  "hw",
+  "task",
+  "rate",
+  "limit",
+  "complete",
+  "quant",
+  "backend",
+  "profile",
+  "tag",
+  "outcome",
+  "difficulty",
+];
+const emptyFilters = Object.fromEntries(filterNames.map((k) => [k, ""]));
+function field(k, name, o) {
+  return `<label>${name}<select data-field="${k}">${opts(o, get(k))}</select></label>`;
 }
-
-function scoreBlock(label, rate, primary = false) {
-  const tone = scoreTone(rate);
-  const percentage = Math.max(0, Math.min(100, Math.round(Number(rate || 0) * 100)));
-  return `
-    <div class="score-block${primary ? " primary" : ""} score-${tone}">
-      <span>${escapeHtml(label)}</span>
-      <strong>${escapeHtml(formatPercent(rate))}</strong>
-      <div class="score-meter" aria-hidden="true"><span style="--score-fill: ${percentage}%"></span></div>
-    </div>
-  `;
-}
-
-function comparisonScore(passed, total, rate) {
-  const tone = scoreTone(rate);
-  const percentage = Math.max(0, Math.min(100, Math.round(Number(rate || 0) * 100)));
-  return `<span class="comparison-score score-${tone}"><span>${escapeHtml(`${passed}/${total} (${formatPercent(rate)})`)}</span><i aria-hidden="true" style="--score-fill: ${percentage}%"></i></span>`;
-}
-
-function formatDate(value) {
-  if (!value) return "not recorded";
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(new Date(value)) + " UTC";
-}
-
-function modelLabel(model) {
-  return [model.name, model.quant, model.inferenceProfile, model.tag].filter(Boolean).join(" · ");
-}
-
-function shortModelLabel(model) {
-  return [model.name, model.quant || "quant not recorded", model.inferenceProfile, model.tag]
-    .filter(Boolean)
-    .join(" / ");
-}
-
-function outcomeLabel(type) {
+function list(k) {
   return {
-    passed: "Pass",
-    "verifier-failure": "Verifier fail",
-    "agent-timeout": "Agent timeout",
-    "endpoint-stall": "Endpoint stall",
-    "harness-error": "Harness error",
-    missing: "Missing",
-  }[type] || type || "Unknown";
-}
-
-function resultFor(model, taskId) {
-  return model.results.find((result) => result.taskId === taskId);
-}
-
-function uniqueOptions(values) {
-  return [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b));
-}
-
-function fillSelect(select, values) {
-  for (const value of values) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = value;
-    select.append(option);
-  }
-}
-
-function modelSearchBlob(model) {
-  return [
-    model.name,
-    model.modelId,
-    model.quant,
-    model.tag,
-    model.quantizationType,
-    model.engine,
-    model.engineVersion,
-    model.backend,
-    model.backendVersion,
-    model.platform.id,
-    model.platform.name,
-    model.endpointOwner,
-    model.inferenceProfile,
-  ].filter(Boolean).join(" ").toLowerCase();
-}
-
-function visibleModels() {
-  const models = state.data.models.filter((model) => {
-    if (state.filters.model && model.name !== state.filters.model) return false;
-    if (state.filters.quant && model.quant !== state.filters.quant) return false;
-    if (state.filters.profile && model.inferenceProfile !== state.filters.profile) return false;
-    if (state.filters.tag && model.tag !== state.filters.tag) return false;
-    if (state.filters.platform && model.platform.id !== state.filters.platform) return false;
-    if (state.filters.engine && model.engine !== state.filters.engine) return false;
-    if (state.filters.backend && model.backend !== state.filters.backend) return false;
-    return true;
-  });
-  const query = state.filters.search.trim().toLowerCase();
-  if (!query) return models;
-  const matchingModels = models.filter((model) => modelSearchBlob(model).includes(query));
-  return matchingModels.length ? matchingModels : models;
-}
-
-function comparedModels() {
-  return visibleModels().filter((model) => state.selectedModels.has(model.id));
-}
-
-function taskSearchBlob(task, models) {
-  const resultText = models.flatMap((model) => {
-    const result = resultFor(model, task.id);
-    return result
-      ? [modelLabel(model), model.engine, model.backend, model.platform.name, result.reason]
-      : [];
-  });
-  return [
-    task.id,
-    task.name,
-    task.description,
-    task.category,
-    task.difficulty,
-    ...(task.keywords || []),
-    ...(task.tags || []),
-    ...resultText,
-  ].join(" ").toLowerCase();
-}
-
-function resultMatchesStatus(result, status) {
-  if (!result) return false;
-  if (status === "passed") return result.passed;
-  if (status === "failed") return !result.passed;
-  if (status === "timeout") {
-    return result.attempts.some((attempt) => ["agent-timeout", "endpoint-stall"].includes(attempt.outcomeType));
-  }
-  if (status === "harness-error") {
-    return result.attempts.some((attempt) => attempt.outcomeType === "harness-error");
-  }
-  return true;
-}
-
-function filteredTasks(models) {
-  const query = state.filters.search.trim().toLowerCase();
-  const tasks = state.data.tasks.filter((task) => {
-    if (state.filters.difficulty && task.difficulty !== state.filters.difficulty) return false;
-    if (query && !taskSearchBlob(task, models).includes(query)) return false;
-    if (state.filters.status) {
-      return models.some((model) => resultMatchesStatus(resultFor(model, task.id), state.filters.status));
-    }
-    return true;
-  });
-
-  const difficultyOrder = { hard: 0, medium: 1, easy: 2, unknown: 3 };
-  const averageDuration = (task) => {
-    const durations = models.map((model) => resultFor(model, task.id)?.durationMs).filter((value) => value !== undefined);
-    return durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : 0;
+    "": "All",
+    ...Object.fromEntries([...new Set(models.map((m) => m[k]))].sort().map((s) => [s, s])),
   };
-  const failureCount = (task) => models.filter((model) => resultFor(model, task.id)?.passed === false).length;
-
-  tasks.sort((a, b) => {
-    if (state.filters.sort === "failures") return failureCount(b) - failureCount(a) || a.id.localeCompare(b.id);
-    if (state.filters.sort === "duration") return averageDuration(b) - averageDuration(a) || a.id.localeCompare(b.id);
-    if (state.filters.sort === "difficulty") {
-      return (difficultyOrder[a.difficulty] ?? 4) - (difficultyOrder[b.difficulty] ?? 4) || a.id.localeCompare(b.id);
-    }
-    if (state.filters.sort === "category") return a.category.localeCompare(b.category) || a.id.localeCompare(b.id);
-    return a.id.localeCompare(b.id);
+}
+function additionalFilters() {
+  const show = ["complete", "backend", "profile", "tag", "difficulty", "outcome"].some(get);
+  const difficulties = [...new Set(Object.values(taskInfo).map((t) => t.difficulty))];
+  return `<details class="more" ${show ? "open" : ""}><summary>More filters</summary>
+    <div class="extra">
+      ${field("complete", "Status", { "": "Any", yes: "Complete", no: "Incomplete" })}
+      ${field("outcome", "Task outcome", { "": "Any", ...states })}
+      ${field("difficulty", "Task difficulty", { "": "All", ...Object.fromEntries(difficulties.map((v) => [v, v])) })}
+      ${field("backend", "Backend", list("api"))}
+      ${field("profile", "Profile", list("inferenceProfile"))}
+      ${field("tag", "Tag", list("tag"))}
+    </div>
+  </details>`;
+}
+function showFilters() {
+  const taskOptions = hard
+    ? { "": "Every task", ...hTasks }
+    : { "": "All", ...Object.fromEntries(TASKS.map((t) => [t, t])) };
+  return `<div class="filters" ${get("filters") ? "" : "hidden"}>
+    <div class="primary">
+      ${field("model", hard ? "Checkpoint" : "Model", list("title"))}
+      ${field("engine", "Engine", list("eng"))}
+      ${field("quant", "Quant", list(hard ? "precision" : "quant"))}
+      ${field("hw", "Hardware", list("hw"))}
+      ${field("task", hard ? "Filter scope" : "Task", taskOptions)}
+      ${field("rate", "Success rate", { "": "Any", 100: "100%", 80: "≥ 80%", 60: "≥ 60%", low: "Below 80%" })}
+      <label>${hard ? "Max time / pass (min)" : "Max run time (hours)"}
+        <input type="number" min="0" step="any" value="${esc(get("limit"))}" data-field="limit" placeholder="${hard ? "Minutes" : "Hours"}">
+      </label>
+    </div>
+    ${hard ? "" : additionalFilters()}
+    <p>${hard ? "Mean time and success limits apply to " + (focus ? hTasks[focus] + " only." : "each task separately.") : "Success rate uses the final score out of 19. Time and rate limits apply to complete runs only."}</p>
+  </div>`;
+}
+const filterIcon =
+  '<svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.5"><path d="M1 4h4m3 0h7M1 12h7m3 0h4"/><circle cx="6" cy="4" r="1.7"/><circle cx="10" cy="12" r="1.7"/></svg>';
+function controls() {
+  $("#controls").innerHTML =
+    `<div class="bar"><div class="group"><h2>${hard ? esc(hardName) : "Core-19 results"}</h2><span class="count" aria-live="polite"></span></div>
+  <div class="toolbar">${hard ? "" : `<input type="search" aria-label="Search runs" placeholder="Search runs" data-field="q" value="${esc(get("q"))}">`}
+  <label class="metric">Show <select aria-label="Display metric" data-field="metric">${opts(hard ? metrics : mCore, met)}</select></label>
+  <button class="btn ${get("filters") ? "on" : ""}" data-action="filters" aria-expanded="${!!get("filters")}">${filterIcon}Filters</button></div></div>
+  <div id="chips" class="toolbar"></div>
+  ${showFilters()}`;
+}
+function taskMatch(t) {
+  return (
+    (!get("task") || get("task") === t) &&
+    (!get("difficulty") || get("difficulty") === taskInfo[t].difficulty)
+  );
+}
+function matches(m) {
+  if (
+    get("q") &&
+    ![m.title, m.label, m.hw, m.tag, m.inferenceProfile]
+      .join(" ")
+      .toLowerCase()
+      .includes(get("q").toLowerCase())
+  )
+    return false;
+  if (
+    (get("model") && get("model") !== m.title) ||
+    (get("engine") && get("engine") !== m.eng) ||
+    (get("hw") && get("hw") !== m.hw)
+  )
+    return false;
+  if (hard && get("quant") && get("quant") !== m.precision) return false;
+  if (!hard) {
+    for (const [f, attr] of [
+      ["quant", "quant"],
+      ["profile", "inferenceProfile"],
+      ["tag", "tag"],
+      ["backend", "api"],
+    ])
+      if (get(f) && m[attr] !== get(f)) return false;
+    if (!TASKS.some((t) => taskMatch(t) && (!get("outcome") || status(m, t) === get("outcome"))))
+      return false;
+  }
+  if (get("complete") && m.incomplete !== (get("complete") === "no")) return false;
+  function test(pct, t) {
+    const rate = get("rate");
+    if (rate && (rate === "low" ? pct >= 80 : pct < +rate)) return false;
+    return !get("limit") || (t != null && t <= +get("limit"));
+  }
+  if (!hard)
+    return (
+      !(m.incomplete && (get("rate") || get("limit"))) &&
+      test((100 * m.passedWithinAttempts) / 19, m.duration / 60)
+    );
+  return (focus ? [focus] : matrix).every((k) => {
+    const s = m.results[k];
+    return test((100 * s.passes) / s.trials, s.time);
   });
-  return tasks;
 }
-
-function renderIntro() {
-  const runCount = state.data.models.length;
-  const platforms = uniqueOptions(state.data.models.map((model) => model.platform.name)).length;
-  elements.introFacts.innerHTML = [
-    `${state.data.tasks.length} tasks`,
-    `${runCount} committed run${runCount === 1 ? "" : "s"}`,
-    `${platforms} platform${platforms === 1 ? "" : "s"}`,
-    "up to 2 attempts",
-    "3h per attempt",
-  ].map((fact) => `<span class="fact">${escapeHtml(fact)}</span>`).join("");
-  elements.timestamp.textContent = `Dataset generated ${formatDate(state.data.generatedAt)}`;
+function val(s) {
+  return met === "pass" ? s.passes / s.trials : s[met] == null || s[met] === "" ? null : +s[met];
 }
-
-function renderFilters() {
-  fillSelect(elements.model, uniqueOptions(state.data.models.map((model) => model.name)));
-  fillSelect(elements.quant, uniqueOptions(state.data.models.map((model) => model.quant)));
-  fillSelect(elements.profile, uniqueOptions(state.data.models.map((model) => model.inferenceProfile)));
-  fillSelect(elements.tag, uniqueOptions(state.data.models.map((model) => model.tag)));
-  fillSelect(elements.platform, uniqueOptions(state.data.models.map((model) => model.platform.id)));
-  for (const option of [...elements.platform.options]) {
-    if (!option.value) continue;
-    const names = uniqueOptions(state.data.models.filter((model) => model.platform.id === option.value).map((model) => model.platform.name));
-    option.textContent = names.length === 1 ? `${names[0]} (${option.value})` : `${option.value} (${names.join(" / ")})`;
+function value(m) {
+  if (hard && matrix.includes(sort)) return val(m.results[sort]);
+  return {
+    name: m.title,
+    engine: m.label,
+    score: m.passedWithinAttempts,
+    metric: met === "tokens" ? m.totalTokens?.output : met === "first" ? m.passAt1 : m.duration,
+  }[sort];
+}
+function order(a, b) {
+  if (!hard && a.incomplete !== b.incomplete) return a.incomplete ? 1 : -1;
+  if (sort) {
+    const x = value(a),
+      y = value(b);
+    if (x == null || y == null) return (x == null) - (y == null);
+    if (x !== y) return dir * (typeof x === "string" ? x.localeCompare(y) : x - y);
   }
-  fillSelect(elements.backend, uniqueOptions(state.data.models.map((model) => model.backend)));
-  fillSelect(elements.engine, uniqueOptions(state.data.models.map((model) => model.engine)));
-  fillSelect(elements.difficulty, uniqueOptions(state.data.tasks.map((task) => task.difficulty)));
+  return hard
+    ? b.version - a.version
+    : b.passedWithinAttempts - a.passedWithinAttempts || b.passAt1 - a.passAt1;
 }
-
-function renderSummary(tasks, models) {
-  const cells = models.flatMap((model) => tasks.map((task) => resultFor(model, task.id))).filter(Boolean);
-  const passed = cells.filter((result) => result.passed).length;
-  const timeouts = cells.filter((result) => result.attempts.some((attempt) => ["agent-timeout", "endpoint-stall"].includes(attempt.outcomeType))).length;
-  const passRate = cells.length ? passed / cells.length : 0;
-  elements.summary.innerHTML = `
-    <span><strong>${tasks.length}</strong> tasks shown</span>
-    <span><strong>${models.length}</strong> model columns</span>
-    <span class="summary-score score-${scoreTone(passRate)}"><strong>${passed}/${cells.length || 0}</strong> passing cells</span>
-    <span class="summary-timeout"><strong>${timeouts}</strong> cells with timeout/stall attempts</span>
-  `;
+function th(k, text, cls = "") {
+  return `<button class="${cls} ${sort === k ? "sorted" : ""}" data-sort="${k}" title="Sort by ${hard && hTasks[k] ? hTasks[k] + " " + metrics[met] : k}">${text} ${sort === k ? (dir === 1 ? "↑" : "↓") : "↕"}</button>`;
 }
-
-function renderModels() {
-  const models = visibleModels();
-  if (!models.length) {
-    elements.modelGrid.innerHTML = '<div class="empty-state">No model runs match the active identity and runtime filters.</div>';
-    return;
-  }
-  elements.modelGrid.innerHTML = models.map((model) => {
-    const selected = state.selectedModels.has(model.id);
-    const average = model.attemptedTasks ? model.totalDurationMs / model.attemptedTasks : 0;
-    const primaryTone = scoreTone(model.passWithinAttemptsRate);
-    return `
-      <article class="model-card score-${primaryTone}${selected ? " selected" : ""}" data-model-id="${escapeHtml(model.id)}">
-        <div class="model-card-head">
-          <div>
-            <p class="model-name">${escapeHtml(model.name)}</p>
-            <p class="model-tag">${escapeHtml(model.quant || "quant not recorded")}</p>
-          </div>
-          <button class="model-select" type="button" data-action="toggle-model" aria-label="${selected ? "Remove" : "Add"} ${escapeHtml(modelLabel(model))} ${selected ? "from" : "to"} comparison" aria-pressed="${selected}">${selected ? "✓" : ""}</button>
-        </div>
-        <div class="score-row">
-          ${scoreBlock("passed within attempts", model.passWithinAttemptsRate, true)}
-          ${scoreBlock("pass@1", model.passAt1Rate)}
-        </div>
-        <div class="model-meta">
-          ${model.incomplete ? `<span class="badge">incomplete ${model.attemptedTasks}/${model.totalTasks} attempted${model.pendingRetries ? " · retries pending" : ""}</span>` : ""}
-          ${model.inferenceProfile ? `<span class="badge">profile ${escapeHtml(model.inferenceProfile)}</span>` : ""}
-          ${model.tag ? `<span class="badge">tag ${escapeHtml(model.tag)}</span>` : ""}
-          <span class="badge">${escapeHtml(model.platform.name)}</span>
-          <span class="badge">${escapeHtml(model.engine || "engine not recorded")}</span>
-          <span class="badge">${escapeHtml(model.backend || "backend not recorded")}${model.backendVersion ? ` ${escapeHtml(model.backendVersion)}` : ""}</span>
-        </div>
-        <div class="model-card-footer">
-          <span class="profile-note">${model.passedWithinAttempts}/${model.totalTasks} ${model.incomplete ? "passed so far" : "passed within attempts"} · ${escapeHtml(formatDuration(average))} avg</span>
-          <button class="details-button" type="button" data-action="model-details">Run profile →</button>
-        </div>
-      </article>
-    `;
+const dot = (pass) => `<i class="dot ${pass ? "" : "miss"}"></i>`;
+const fraction = (a, b) => `<span>${a}<em>/${b}</em></span>`;
+function display(s, k) {
+  if (s[k] == null || s[k] === "") return "n/a";
+  if (k === "time") return minText(s.time);
+  return (+s.lower_bound ? "≥" : "") + fmt(+s[k]);
+}
+// Some historical trials have IDs outside the current schedule (e.g. 6, 7).
+// Preserve their order and only reserve an ID-specific gap when IDs fit.
+function slots(s, k) {
+  const size = Math.max(targets[k], s.runs.length);
+  const byId = s.runs.every((a) => Number(a.trial) <= size);
+  return Array.from({ length: size }, (_, i) => {
+    const trial = byId ? s.runs.find((a) => Number(a.trial) === i + 1) : s.runs[i];
+    return trial ? dot(trial.outcome === "pass") : '<i class="gap"></i>';
   }).join("");
 }
-
-function renderComparison(models) {
-  if (!models.length) {
-    elements.comparison.innerHTML = '<div class="empty-state">Select at least one visible model run.</div>';
-    return;
+function cell(m, k) {
+  const s = m.results[k],
+    v = val(s);
+  const max = Math.max(...HARD.map((x) => val(x.results[k]) || 0));
+  const title = `${m.version} ${m.label}, ${hTasks[k]} · ${s.passes}/${s.trials} passes · ${display(s, "time")} mean time per pass`;
+  return `<button class="cell" data-open="${esc(m.key)}" data-task="${esc(k)}" aria-label="${esc(title)}${met !== "pass" && met !== "time" ? " · " + metrics[met] + " " + display(s, met) : ""}" title="${esc(title)}">
+  <span class="score">${fraction(s.passes, s.trials)}<span class="dots" aria-hidden="true">${slots(s, k)}</span></span>
+  ${met === "pass" ? "" : `<span class="readout">${display(s, met)}${v == null ? "" : `<span class="track"><i style="width:${(100 * v) / max}%"></i></span>`}</span>`}</button>`;
+}
+function hardTable(rows) {
+  return (
+    `<div class="grid hard head">${th("name", "Checkpoint")}${th("engine", "Quant and engine")}${matrix.map((k) => th(k, `${hTasks[k]}<small>×${targets[k]}</small>`, "task")).join("")}</div>` +
+    rows
+      .map(
+        (
+          m,
+          i,
+        ) => `<div class="grid row hard ${i && rows[i - 1].version !== m.version && (!sort || sort === "name") ? "start" : ""}">
+  <button tabindex="-1" class="version" data-open="${esc(m.key)}">${esc(m.version)}</button><button class="name" data-open="${esc(m.key)}">${esc(m.label)}<small>${esc(m.hw)}</small></button>${matrix.map((k) => cell(m, k)).join("")}</div>`,
+      )
+      .join("")
+  );
+}
+const states = {
+  first: "First pass",
+  retry: "Retry pass",
+  fail: "Failed",
+  error: "Error / timeout",
+  pending: "Retry pending",
+  absent: "Unattempted",
+};
+function status(m, k) {
+  const r = m.results[k];
+  if (!r) return "absent";
+  if (r.passed) return r.passAt1 ? "first" : "retry";
+  if (m.pendingRetries && r.attempts.length === 1) return "pending";
+  return r.completed ? "fail" : "error";
+}
+function strip(m) {
+  const task = get("task");
+  if (TASKS.includes(task)) {
+    const r = m.results[task];
+    return `<button class="strip single" ${r ? `data-open="${esc(m.key)}" data-task="${esc(task)}"` : "disabled"}><span class="mob">${esc(task)} · </span>${states[status(m, task)]}${r ? " · " + minText(r.durationMs / 60000) : ""}</button>`;
   }
-  const rows = [
-    ["Coverage", (model) => `${model.attemptedTasks}/${model.totalTasks} attempted${model.incomplete ? ` (incomplete${model.pendingRetries ? "; retries pending" : ""})` : ""}`],
-    ["Passed within attempts", (model) => comparisonScore(model.passedWithinAttempts, model.totalTasks, model.passWithinAttemptsRate), true],
-    ["Pass@1", (model) => comparisonScore(model.passAt1, model.totalTasks, model.passAt1Rate), true],
-    ["Recovery gain", (model) => `<span class="recovery-gain${model.passedWithinAttempts > model.passAt1 ? " gained" : ""}">+${model.passedWithinAttempts - model.passAt1} tasks</span>`, true],
-    ["Average task time", (model) => formatDuration(model.attemptedTasks ? model.totalDurationMs / model.attemptedTasks : 0)],
-    ["Total task time", (model) => formatDuration(model.totalDurationMs)],
-    ["Input tokens", (model) => formatExactNumber(model.totalTokens.input)],
-    ["Output tokens", (model) => formatExactNumber(model.totalTokens.output)],
-    ["Context", (model) => `${formatExactNumber(model.contextLength)} tokens`],
-    ["Quant", (model) => model.quant || "not recorded"],
-    ["Tag", (model) => model.tag || "not set"],
-    ["Platform", (model) => `${model.platform.name} (${model.platform.id})`],
-    ["Engine", (model) => `${model.engine || "not recorded"}${model.engineVersion ? ` ${model.engineVersion}` : ""}`],
-    ["Compute backend", (model) => `${model.backend || "not recorded"}${model.backendVersion ? ` ${model.backendVersion}` : ""}`],
-    ["Inference profile", (model) => model.inferenceProfile || "default / not recorded"],
-  ];
-  elements.comparison.innerHTML = `
-    <table aria-label="Selected model run comparison">
-      <thead><tr><th>Metric</th>${models.map((model) => `<th class="comparison-model">${escapeHtml(shortModelLabel(model))}</th>`).join("")}</tr></thead>
-      <tbody>
-        ${rows.map(([label, getter, markup]) => `<tr><td class="metric-label">${escapeHtml(label)}</td>${models.map((model) => `<td class="metric-value">${markup ? getter(model) : escapeHtml(getter(model))}</td>`).join("")}</tr>`).join("")}
-      </tbody>
-    </table>
-  `;
+  return `<span class="strip">${TASKS.map((k, i) => {
+    const st = status(m, k),
+      s = esc(k + " · " + states[st]);
+    return `<button tabindex="${i ? -1 : 0}" class="mark ${taskMatch(k) ? "" : "muted"}" ${st === "absent" ? 'aria-disabled="true"' : `data-open="${esc(m.key)}" data-task="${esc(k)}"`} data-tip="${s}" aria-label="${esc(m.name)} ${s}"><i class="sq ${st}"></i></button>`;
+  }).join("")}</span>`;
+}
+function coreTable(rows) {
+  return (
+    `<div class="grid head core">${th("name", "Model")}${th("engine", "Quant and engine")}${th("score", "Final")}<span>${get("task") ? esc(get("task")) : "Task outcomes"}</span>${th("metric", mCore[met])}<span></span></div>` +
+    rows
+      .map(
+        (m) => `<div class="grid row core">
+  <button class="name" data-open="${esc(m.key)}">${esc(m.name)}<small>${esc(m.hw)}${m.incomplete ? ` · <span class="warn">Incomplete · ${m.attemptedTasks}/19 tried${m.pendingRetries ? " · " + m.pendingRetries + " retries due" : ""}</span>` : ""}</small></button>
+  <button class="engine" data-open="${esc(m.key)}"><span class="quant" title="${esc(m.quant)}">${esc(m.quant)}</span><small>${esc(m.eng)}${m.tag !== "No tag" ? " · " + esc(m.tag) : ""}</small></button>
+  <button tabindex="-1" class="score result" data-open="${esc(m.key)}">${m.incomplete ? `<span class="warn">${m.passedWithinAttempts} so far</span>` : fraction(m.passedWithinAttempts, 19)}</button>${strip(m)}
+  <button tabindex="-1" class="runtime mono" data-open="${esc(m.key)}">${met === "tokens" ? fmt(m.totalTokens.output) : met === "first" ? m.passAt1 + "/" + m.attemptedTasks : minText(m.duration)}</button>
+  <button class="go" tabindex="-1" aria-label="Open ${esc(m.name)}" data-open="${esc(m.key)}">→</button></div>`,
+      )
+      .join("")
+  );
 }
 
-function renderMatrix(tasks, models) {
-  if (!models.length) {
-    elements.matrix.innerHTML = '<div class="empty-state">Select at least one visible model run to build the task matrix.</div>';
-    return;
-  }
-  if (!tasks.length) {
-    elements.matrix.innerHTML = '<div class="empty-state">No tasks match the current search and filters.</div>';
-    return;
-  }
-  elements.matrix.innerHTML = `
-    <table class="task-table" aria-label="Task results by model run">
-      <thead>
-        <tr>
-          <th>Task</th>
-          ${models.map((model) => `<th class="comparison-model">${escapeHtml(shortModelLabel(model))}</th>`).join("")}
-        </tr>
-      </thead>
-      <tbody>
-        ${tasks.map((task) => `
-          <tr>
-            <td>
-              <button class="task-cell-button" type="button" data-action="task-details" data-task-id="${escapeHtml(task.id)}">
-                <span class="task-id">${escapeHtml(task.id)}</span>
-                <span class="task-meta-line"><span>${escapeHtml(task.difficulty)}</span><span>${escapeHtml(task.category)}</span></span>
-              </button>
-            </td>
-            ${models.map((model) => {
-              const result = resultFor(model, task.id);
-              if (!result) return '<td class="result-cell missing"><span class="outcome missing">Not run</span></td>';
-              return `
-                <td class="result-cell ${escapeHtml(result.outcomeType)}">
-                  <button class="result-cell-button" type="button" data-action="result-details" data-model-id="${escapeHtml(model.id)}" data-task-id="${escapeHtml(task.id)}">
-                    <span class="result-mainline">
-                      <span class="outcome ${escapeHtml(result.outcomeType)}">${escapeHtml(outcomeLabel(result.outcomeType))}</span>
-                      <span class="result-duration">${escapeHtml(formatDuration(result.durationMs))}</span>
-                    </span>
-                    <span class="result-reason">${escapeHtml(result.reason)}</span>
-                  </button>
-                </td>`;
-            }).join("")}
-          </tr>`).join("")}
-      </tbody>
-    </table>
-  `;
-}
-
-function render() {
-  const models = comparedModels();
-  const tasks = filteredTasks(models.length ? models : visibleModels());
-  renderModels();
-  renderComparison(models);
-  renderMatrix(tasks, models);
-  renderSummary(tasks, models);
-}
-
-function detailList(rows) {
-  return `<dl class="detail-list">${rows.map(([label, value, className = ""]) => `<dt>${escapeHtml(label)}</dt><dd class="${escapeHtml(className)}">${escapeHtml(value ?? "not recorded")}</dd>`).join("")}</dl>`;
-}
-
-function setDialogHash(params) {
-  const hash = new URLSearchParams(params).toString();
-  history.replaceState(null, "", `${location.pathname}${location.search}#${hash}`);
-}
-
-function showDialog(kicker, title, html) {
-  elements.dialogKicker.textContent = kicker;
-  elements.dialogTitle.textContent = title;
-  elements.dialogContent.innerHTML = html;
-  if (!elements.dialog.open) elements.dialog.showModal();
-}
-
-function openModelDetails(model, updateHash = true) {
-  const average = model.attemptedTasks ? model.totalDurationMs / model.attemptedTasks : 0;
-  const failed = model.results.filter((result) => !result.passed);
-  const failureBreakdown = failed.reduce((counts, result) => {
-    counts[result.outcomeType] = (counts[result.outcomeType] || 0) + 1;
-    return counts;
-  }, {});
-  const breakdown = Object.entries(failureBreakdown).map(([type, count]) => `${outcomeLabel(type)}: ${count}`).join(" · ") || "No final failures";
-  const html = `
-    <div class="dialog-badges">
-      ${model.incomplete ? `<span class="badge">incomplete ${model.attemptedTasks}/${model.totalTasks} attempted${model.pendingRetries ? " · retries pending" : ""}</span>` : ""}
-      <span class="badge">within attempts ${escapeHtml(formatPercent(model.passWithinAttemptsRate))}</span>
-      <span class="badge">pass@1 ${escapeHtml(formatPercent(model.passAt1Rate))}</span>
-      <span class="badge">${escapeHtml(model.engine || "engine not recorded")}</span>
-      <span class="badge">${escapeHtml(model.backend || "backend not recorded")}</span>
-      <span class="badge">${escapeHtml(model.platform.name)}</span>
-    </div>
-    <div class="dialog-grid">
-      <section class="detail-panel">
-        <h3>Model identity</h3>
-        ${detailList([
-          ["Display name", model.name, "mono"],
-          ["Endpoint model ID", model.modelId, "mono"],
-          ["Quant", model.quant || "not recorded", "mono"],
-          ["Tag", model.tag || "not set", "mono"],
-          ["Endpoint quant type", model.quantizationType || "not recorded", "mono"],
-          ["Parameters", model.parameterCount ? formatExactNumber(model.parameterCount) : "not recorded", "mono"],
-          ["Model size", formatBytes(model.modelSizeBytes), "mono"],
-        ])}
-      </section>
-      <section class="detail-panel">
-        <h3>Execution profile</h3>
-        ${detailList([
-          ["Platform", `${model.platform.name} (${model.platform.id})`],
-          ["Engine", `${model.engine || "not recorded"}${model.engineVersion ? ` ${model.engineVersion}` : ""}`, "mono"],
-          ["Compute backend", `${model.backend || "not recorded"}${model.backendVersion ? ` ${model.backendVersion}` : ""}`, "mono"],
-          ["Endpoint owner", model.endpointOwner || "not recorded", "mono"],
-          ["Inference profile", model.inferenceProfile || "default / not recorded", "mono"],
-          ["Context", `${formatExactNumber(model.contextLength)} tokens`, "mono"],
-          ["Agent", `${model.agent.name || "not recorded"} ${model.agent.version || ""}`.trim(), "mono"],
-        ])}
-      </section>
-      <section class="detail-panel">
-        <h3>Aggregate result</h3>
-        ${detailList([
-          ["Coverage", `${model.attemptedTasks}/${model.totalTasks} attempted${model.incomplete ? ` (incomplete${model.pendingRetries ? "; retries pending" : ""})` : ""}`, "mono"],
-          ["Within attempts", `${model.passedWithinAttempts}/${model.totalTasks} (${formatPercent(model.passWithinAttemptsRate)})`, "mono"],
-          ["Pass@1", `${model.passAt1}/${model.totalTasks} (${formatPercent(model.passAt1Rate)})`, "mono"],
-          ["Average task", formatDuration(average), "mono"],
-          ["Total task time", formatDuration(model.totalDurationMs), "mono"],
-          ["Input / output", `${formatExactNumber(model.totalTokens.input)} / ${formatExactNumber(model.totalTokens.output)}`, "mono"],
-          ["Failure mix", breakdown],
-        ])}
-      </section>
-      <section class="detail-panel">
-        <h3>Reproducibility</h3>
-        ${detailList([
-          ["Harbor", model.harborVersion || "not recorded", "mono"],
-          ["Terminal-Bench", model.terminalBenchVersion || "not recorded", "mono"],
-          ["Task revision", model.terminalBenchRevision || "not recorded", "mono"],
-          ["Profile hash", model.profileHash || "not recorded", "mono"],
-          ["Exported", formatDate(model.exportedAt)],
-        ])}
-      </section>
-    </div>
-    <section class="dialog-section">
-      <h3>Source evidence</h3>
-      <div class="evidence-links">
-        <a href="${escapeHtml(model.summaryUrl)}">Summary JSON ↗</a>
-        <a href="${escapeHtml(model.runMetaUrl)}">Run metadata ↗</a>
-        <button class="share-button" type="button" data-action="copy-link">Copy share link</button>
-      </div>
-    </section>`;
-  showDialog("model run profile", modelLabel(model), html);
-  if (updateHash) setDialogHash({ model: model.id });
-}
-
-function attemptHtml(attempt) {
-  const evidence = attempt.evidence?.length
-    ? `<ul class="evidence-list">${attempt.evidence.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+function draw() {
+  const rows = models.filter(matches).sort(order);
+  const chips = filterNames.filter((k) => get(k));
+  $(".count").textContent =
+    `${rows.length === models.length ? "" : rows.length + " of "}${models.length} ${hard ? "setups" : "runs"} · ` +
+    (hard
+      ? rows.reduce((n, m) => n + matrix.reduce((j, k) => j + Number(m.results[k].trials), 0), 0) +
+        " trials"
+      : rows.filter((m) => !m.incomplete).length + " complete");
+  $("#chips").innerHTML = chips.length
+    ? chips
+        .map((k) => {
+          const v = get(k),
+            s = $(`[data-field="${k}"]`);
+          const txt =
+            k === "limit"
+              ? `≤ ${v} ${hard ? "min per pass" : "hours"}`
+              : k === "rate"
+                ? `Success ${s.selectedOptions[0].text}`
+                : k === "task"
+                  ? `Task · ${hTasks[v] || v}`
+                  : s?.selectedOptions?.[0]?.text || v;
+          return `<button data-clear="${k}" class="btn" style="margin-bottom:10px">${esc(txt)} ×</button>`;
+        })
+        .join("") +
+      '<button class="reset" data-action="clear" style="margin-bottom:10px">Reset filters</button>'
     : "";
-  return `
-    <article class="attempt-card">
-      <div class="attempt-card-head">
-        <span class="attempt-title">Attempt ${escapeHtml(attempt.number || "?")}</span>
-        <span class="outcome ${escapeHtml(attempt.outcomeType)}">${escapeHtml(outcomeLabel(attempt.outcomeType))}</span>
-      </div>
-      <div class="attempt-metrics">
-        <span>${escapeHtml(formatDuration(attempt.durationMs))}</span>
-        <span>${escapeHtml(formatExactNumber(attempt.tokens?.input || 0))} input</span>
-        <span>${escapeHtml(formatExactNumber(attempt.tokens?.output || 0))} output</span>
-        <span>${escapeHtml(formatExactNumber(attempt.agentSteps || 0))} steps</span>
-        <span>reward ${escapeHtml(attempt.reward ?? "N/A")}</span>
-      </div>
-      <p>${escapeHtml(attempt.reason)}</p>
-      ${evidence}
-      <div class="evidence-links">
-        ${attempt.transcriptUrl ? `<a href="${escapeHtml(attempt.transcriptUrl)}">Transcript ↗</a>` : '<span class="profile-note">Transcript unavailable</span>'}
-      </div>
-    </article>`;
+  const key = hard
+    ? `<span>${dot(true)} Pass</span><span>${dot(false)} Miss</span><span><i class="gap"></i> Fewer published trials</span>`
+    : Object.entries(states)
+        .map(([k, v]) => `<span><i class="sq ${k}"></i>${v}</span>`)
+        .join("");
+  const note =
+    met === "time"
+      ? "Mean agent time for successful trials."
+      : met === "tokens_per_solution"
+        ? "Total generated tokens across all trials divided by passes."
+        : met === "mean_tokens"
+          ? "Mean generated tokens across all trials."
+          : "";
+  const task = !hard && taskInfo[get("task")];
+  const taskSummary =
+    task && TASKS.includes(get("task"))
+      ? `<p class="note">${link(task.sourceUrl, esc(task.id))} · ${rows.filter((m) => m.results[task.id]?.passed).length} passes across ${rows.filter((m) => m.results[task.id]).length} runs with attempts · ${link(task.instructionUrl, "Instructions")}</p>`
+      : "";
+  $("#results").innerHTML =
+    `${taskSummary}<div class="legend">${key}<span class="hint">${hard ? "Select a cell for individual trials" : "Select a run or a task mark for details"} →</span></div>
+  ${hard && note ? `<p class="note">${note} Bars share a scale within each task. ${met === "time" ? "" : "≥ marks incomplete token counts. "}n/a means no passes.</p>` : ""}
+  ${hard ? hardTable(rows) : coreTable(rows)}${rows.length ? "" : '<div class="empty">No matches. <button class="reset" data-action="clear">Reset filters</button></div>'}`;
+  $("footer").innerHTML = hard
+    ? `<span>Headers show the target number of trials. Only published trials count.</span><div class="links">${link("https://local-llm-benchmarks.dev/blog/deepseek-v4-1-flash-hard-3/", "Study")}${link(repo + "/tree/main/hard3", "Methodology")}${link(pub + "trials.csv", "Trials CSV")}${link(pub + "summary.csv", "Summary CSV")}${link(pub + "profiles.json", "Setups")}</div>`
+    : `<span>${get("task") ? "Task times include all attempts. Final scores cover all 19 tasks." : "Each column of marks represents the same task across runs."}</span><div class="links">${link(repo + "#readme", "Methodology")}${link(repo + "/tree/main/results", "Results on GitHub")}</div>`;
 }
-
-function openResultDetails(model, task, result, updateHash = true) {
-  const html = `
-    <div class="dialog-badges">
-      <span class="badge ${result.passed ? "passed" : "failed"}">${result.passed ? "Passed" : "Failed"}</span>
-      <span class="badge">reward ${escapeHtml(result.reward ?? "N/A")}</span>
-      <span class="badge">${escapeHtml(formatDuration(result.durationMs))}</span>
-      <span class="badge">${escapeHtml(task.difficulty)} · ${escapeHtml(task.category)}</span>
-    </div>
-    <div class="dialog-grid">
-      <section class="detail-panel">
-        <h3>Task</h3>
-        <p>${escapeHtml(task.description)}</p>
-        ${detailList([
-          ["Task ID", task.id, "mono"],
-          ["Difficulty", task.difficulty],
-          ["Category", task.category],
-          ["Expert estimate", task.expertMinutes ? `${task.expertMinutes} min` : "not recorded", "mono"],
-          ["Keywords", (task.keywords || []).join(", ") || "none"],
-        ])}
-      </section>
-      <section class="detail-panel">
-        <h3>Run</h3>
-        ${detailList([
-          ["Model", model.name, "mono"],
-          ["Quant", model.quant || "not recorded", "mono"],
-          ["Tag", model.tag || "not set", "mono"],
-          ["Platform", `${model.platform.name} (${model.platform.id})`],
-          ["Engine", `${model.engine || "not recorded"}${model.engineVersion ? ` ${model.engineVersion}` : ""}`, "mono"],
-          ["Compute backend", `${model.backend || "not recorded"}${model.backendVersion ? ` ${model.backendVersion}` : ""}`, "mono"],
-          ["Context", `${formatExactNumber(model.contextLength)} tokens`, "mono"],
-          ["Inference profile", model.inferenceProfile || "default / not recorded", "mono"],
-        ])}
-      </section>
-    </div>
-    <section class="outcome-panel">
-      <h3>Why this result</h3>
-      <p>${escapeHtml(result.reason)}</p>
-    </section>
-    <section class="dialog-section">
-      <h3>Attempt history</h3>
-      <div class="attempt-list">${result.attempts.map(attemptHtml).join("")}</div>
-    </section>
-    <section class="dialog-section">
-      <h3>Evidence</h3>
-      <div class="evidence-links">
-        <a href="${escapeHtml(result.resultUrl)}">Normalized result JSON ↗</a>
-        <a href="${escapeHtml(task.sourceUrl)}">Task definition ↗</a>
-        <a href="${escapeHtml(model.runMetaUrl)}">Run metadata ↗</a>
-        <button class="share-button" type="button" data-action="copy-link">Copy share link</button>
-      </div>
-    </section>
-    <section class="dialog-section">
-      <details class="instruction">
-        <summary>View evaluated task instruction</summary>
-        <div class="instruction-body">${escapeHtml(task.instruction)}</div>
-      </details>
-    </section>`;
-  showDialog("task result", `${task.id} × ${modelLabel(model)}`, html);
-  if (updateHash) setDialogHash({ result: model.id, task: task.id });
+const stat = (k, v) => `<div><small>${k}</small><b>${v}</b></div>`;
+const lines = (p) =>
+  Object.entries(p)
+    .filter(([, v]) => v != null && v !== "")
+    .map(([s, v]) => `<div class="line"><span>${s}</span><span>${esc(v)}</span></div>`)
+    .join("");
+const trial = (n, out, tokens, minutes) =>
+  `<span>${n}</span><span class="${out === "pass" || out === "passed" ? "good" : "bad"}">${labels[out] || esc(out)}</span><span>${tokens}</span><span>${minText(minutes)}</span>`;
+const trialHead = `<div class="trial trialHeader"><span>#</span><span>Outcome</span><span>Output tokens</span><span>Time</span></div>`;
+function hardDetail(m, k) {
+  const s = m.results[k],
+    sam = m.sampling || m;
+  return `<h3 class="sub">${esc(m.label)} · ${esc(m.hw)}</h3>
+  <nav aria-label="Tasks">${matrix.map((t) => `<button class="${t === k ? "active" : ""}" data-open="${esc(m.key)}" data-task="${esc(t)}">${hTasks[t]} ${m.results[t].passes}/${m.results[t].trials}</button>`).join("")}</nav>
+  <div class="stats">${stat("Pass rate", fmt((100 * s.passes) / s.trials) + "%")}${stat("Mean time / pass", display(s, "time"))}${stat("Tokens / solution", display(s, "tokens_per_solution"))}</div>
+  <p class="note">Tokens per solution = total output across all trials ÷ passes.</p>
+  ${+s.lower_bound ? '<p class="note">≥ marks a lower bound. Some generated tokens were not recorded.</p>' : ""}
+  <h3>${hTasks[k]} trials</h3>
+  ${s.runs.some((a, i) => Number(a.trial) !== i + 1) || +s.trials !== targets[k] ? `<p class="note">${s.trials} published trials (target ${targets[k]}). IDs follow the source records.</p>` : ""}${trialHead}${s.runs
+    .map(
+      (
+        a,
+      ) => `<details class="attempt"><summary class="trial">${trial(a.trial, a.outcome, (+a.lower_bound ? "≥" : "") + fmt(a.generated_tokens), +a.agent_minutes)}</summary><div class="data">${lines({ "Agent minutes": a.agent_minutes, Turns: a.turns, "Tool calls": a.tool_calls, "Peak context": a.peak_context && fmt(a.peak_context), Compactions: a.compactions })}
+  ${a.evidence === "identical_submission" ? "<p>Verified separately on the identical saved submission.</p>" : ""}<p>Harbor result SHA-256</p><code>${esc(a.harbor_result_sha256)}</code></div></details>`,
+    )
+    .join("")}
+  <details><summary>Token and time averages</summary><div class="data">${lines({ "Mean tokens / trial": display(s, "mean_tokens"), "Median tokens / trial": display(s, "median_tokens"), "Mean minutes / trial": (+s.agent_minutes / s.trials).toFixed(2), "Mean minutes / pass": s.time?.toFixed(2) ?? "n/a" })}<p>Time per pass includes only successful trials and depends on the hardware.</p></div></details>
+  <details><summary>Engine, hardware and sampling</summary><div class="data">${lines({ Hardware: m.hardware, Engine: m.eng, Version: m.engine_version, Format: m.quant, Profile: m.profile, Context: m.context || (m.version === "1214" ? PROFILE.context : null), Temperature: sam.temperature, "Top P": sam.top_p, "Min P": sam.min_p, Reasoning: sam.reasoning_effort, "Bounded replay": m.bounded_replay })}<div class="links">${link(m.weights, "Weights")}${link(m.engine_url, "Engine")}</div></div></details>
+  <div class="links">${link(pub + "trials.csv", "Trial data")}${link(pub + "receipts.csv", "Verification records")}</div>`;
 }
-
-function openTaskDetails(task, updateHash = true) {
-  const models = comparedModels().length ? comparedModels() : visibleModels();
-  const rows = models.map((model) => {
-    const result = resultFor(model, task.id);
-    return `
-      <tr>
-        <td class="comparison-model">${escapeHtml(shortModelLabel(model))}</td>
-        <td>${result ? `<span class="outcome ${escapeHtml(result.outcomeType)}">${escapeHtml(outcomeLabel(result.outcomeType))}</span>` : "Not run"}</td>
-        <td class="metric-value">${result ? escapeHtml(formatDuration(result.durationMs)) : "—"}</td>
-        <td>${result ? `<button class="details-button" type="button" data-action="result-details" data-model-id="${escapeHtml(model.id)}" data-task-id="${escapeHtml(task.id)}">Inspect →</button>` : ""}</td>
-      </tr>`;
-  }).join("");
-  const html = `
-    <div class="dialog-badges">
-      <span class="badge">${escapeHtml(task.difficulty)}</span>
-      <span class="badge">${escapeHtml(task.category)}</span>
-      ${(task.tags || []).map((tag) => `<span class="badge">${escapeHtml(tag)}</span>`).join("")}
-    </div>
-    <section class="detail-panel">
-      <h3>What it evaluates</h3>
-      <p>${escapeHtml(task.description)}</p>
-      ${detailList([
-        ["Expert estimate", task.expertMinutes ? `${task.expertMinutes} min` : "not recorded", "mono"],
-        ["Junior estimate", task.juniorMinutes ? `${task.juniorMinutes} min` : "not recorded", "mono"],
-        ["Keywords", (task.keywords || []).join(", ") || "none"],
-      ])}
-    </section>
-    <section class="dialog-section">
-      <h3>Results across selected runs</h3>
-      <div class="comparison-wrap"><table><thead><tr><th>Model run</th><th>Outcome</th><th>Time</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-    </section>
-    <section class="dialog-section">
-      <div class="evidence-links">
-        <a href="${escapeHtml(task.sourceUrl)}">Task definition ↗</a>
-        <a href="${escapeHtml(task.instructionUrl)}">Instruction source ↗</a>
-        <button class="share-button" type="button" data-action="copy-link">Copy share link</button>
-      </div>
-    </section>
-    <section class="dialog-section">
-      <details class="instruction"><summary>View evaluated task instruction</summary><div class="instruction-body">${escapeHtml(task.instruction)}</div></details>
-    </section>`;
-  showDialog("task profile", task.id, html);
-  if (updateHash) setDialogHash({ task: task.id });
+function coreDetail(m, k) {
+  const r = m.results[k];
+  return `<h3 class="sub">${esc(m.label)} · ${esc(m.hw)}</h3>
+  <div class="stats">${stat("First pass", m.passAt1 + "/" + m.attemptedTasks)}${stat(m.incomplete ? "Passes so far" : "Final score", m.passedWithinAttempts + (m.incomplete ? "" : "/19"))}${stat("Run time", minText(m.duration))}</div>
+  ${m.incomplete ? `<p class="warn">Incomplete · ${m.attemptedTasks}/19 attempted · ${m.pendingRetries} retries pending</p>` : ""}
+  <details><summary>Run configuration and usage</summary><div class="data">${lines({ "Model ID": m.modelId, Hardware: m.platform.name.replaceAll(" — ", ", "), Engine: m.engine, "Engine version": m.engineVersion, Backend: [m.backend, m.backendVersion].filter(Boolean).join(" "), Profile: m.inferenceProfile, Tag: m.tag, Context: m.contextLength, "Output tokens": fmt(m.totalTokens.output) })}<div class="links">${link(m.runMetaUrl, "Metadata")}${link(m.summaryUrl, "Summary")}</div></div></details>
+  ${
+    r
+      ? `<button data-open="${esc(m.key)}" class="jump">← All 19 tasks</button><h3>${esc(k)}</h3>
+  ${trialHead}${r.attempts
+    .map(
+      (a) =>
+        `<details class="attempt" open><summary class="trial">${trial(a.number, a.outcomeType, a.tokens?.output == null ? "n/a" : fmt(a.tokens.output), a.durationMs / 60000)}</summary><div class="data">${lines({ Reward: a.reward, "Agent steps": a.agentSteps, "Input tokens": a.tokens?.input, "Cached tokens": a.tokens?.cached })}<p>${esc(a.reason)}</p>${(
+          a.evidence || []
+        )
+          .filter((v) => v !== a.reason)
+          .map((v) => "<p>" + esc(v) + "</p>")
+          .join("")}${link(a.transcriptUrl, "Transcript")}</div></details>`,
+    )
+    .join("")}
+  <div class="links">${link(r.resultUrl, "Task result")}${link(taskInfo[k].sourceUrl, "Task definition")}${link(taskInfo[k].instructionUrl, "Instructions")}</div>`
+      : `<div class="trial trialHeader" style="grid-template-columns:60% 25% 15%"><span>Task</span><span>Outcome</span><span>Time</span></div>` +
+        TASKS.map((t) => {
+          const a = m.results[t],
+            st = status(m, t);
+          return `<button ${a ? `data-open="${esc(m.key)}" data-task="${esc(t)}"` : "disabled"} class="taskline ${st}Row"><span>${esc(t)}</span><span>${states[st]}</span><span>${a ? minText(a.durationMs / 60000) : ""}</span></button>`;
+        }).join("")
+  }`;
 }
-
-function findModel(id) {
-  return state.data.models.find((model) => model.id === id);
+const dlg = $("dialog");
+function panel() {
+  const m = models.find((x) => x.key === get("run")),
+    k = get("detail");
+  if (!m) {
+    if (dlg.open) dlg.close();
+    return;
+  }
+  $("#tip").hidden = true;
+  $("#panel").innerHTML =
+    `<div class="title"><div><small>${hard ? "HARD-3 · Pi" : "Core-19 · Terminus-2"}</small><h2 id="detailTitle">${hard ? esc(hardName) + " " + m.version : esc(m.name)}</h2></div><button class="close" data-action="close" aria-label="Close details">×</button></div>` +
+    (hard ? hardDetail(m, matrix.includes(k) ? k : "heap") : coreDetail(m, TASKS.includes(k) ? k : ""));
+  if (!dlg.open) dlg.showModal();
+  $("#panel").insertAdjacentHTML(
+    "beforeend",
+    '<button class="btn copy" data-action="copy">Copy result link</button>',
+  );
+  dlg.scrollTop = 0;
+  $(".close").focus();
 }
-
-function findTask(id) {
-  return state.data.tasks.find((task) => task.id === id);
+async function render() {
+  const keyboardFocus = document.activeElement?.dataset;
+  const request = ++generation;
+  state = params();
+  hard = (get("suite") || document.body.dataset.suite) === "hard";
+  try {
+    await loadSuite(hard);
+  } catch (e) {
+    if (request === generation) {
+      $("#controls").innerHTML = "";
+      $("#results").innerHTML =
+        '<p role="alert">Results could not be loaded. <button class="reset" data-action="retry">Retry</button></p>';
+      $("footer").innerHTML = "";
+    }
+    return;
+  }
+  if (request !== generation) return;
+  models = hard ? HARD : CORE;
+  if (!hard) {
+    const legacy = models.find((x) => x.id === (get("result") || get("model")));
+    if (legacy)
+      set({ run: legacy.key, detail: get("task"), result: null, model: null, task: null }, true);
+    else if (TASKS.includes(get("task")) && !get("suite")) set({ suite: "core", filters: "1" }, true);
+  }
+  met = Object.hasOwn(hard ? metrics : mCore, get("metric"))
+    ? get("metric")
+    : hard
+      ? "pass"
+      : "duration";
+  focus = hard && matrix.includes(get("task")) ? get("task") : "";
+  sort = get("sort") || (hard ? "name" : "score");
+  dir = +get("dir") || -1;
+  $("#hard").classList.toggle("active", hard);
+  $("#core").classList.toggle("active", !hard);
+  document.title = (hard ? "HARD-3" : "Core-19") + " | Terminal Bench Mini";
+  for (const el of document.querySelectorAll(".suites a"))
+    el.setAttribute("aria-current", el.id === (hard ? "hard" : "core") ? "page" : "false");
+  controls();
+  draw();
+  panel();
+  if (!dlg.open && keyboardFocus) {
+    for (const k of ["sort", "field", "action"])
+      if (keyboardFocus[k]) {
+        $(`[data-${k}="${CSS.escape(keyboardFocus[k])}"]`)?.focus({ preventScroll: true });
+        break;
+      }
+  }
 }
-
-function handleAction(target) {
-  const actionTarget = target.closest("[data-action]");
-  if (!actionTarget) return;
-  const action = actionTarget.dataset.action;
-  const card = actionTarget.closest("[data-model-id]");
-  const modelId = actionTarget.dataset.modelId || card?.dataset.modelId;
-  const taskId = actionTarget.dataset.taskId;
-  const model = modelId ? findModel(modelId) : null;
-  const task = taskId ? findTask(taskId) : null;
-
-  if (action === "toggle-model" && model) {
-    if (state.selectedModels.has(model.id)) state.selectedModels.delete(model.id);
-    else if (state.selectedModels.size < 4) state.selectedModels.add(model.id);
-    else {
-      elements.summary.innerHTML = "<strong>Comparison limit:</strong> remove a selected model before adding another.";
+function closePanel() {
+  set({ run: null, detail: null }, true);
+  dlg.close();
+  focusBefore?.focus({ preventScroll: true });
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const d = b.dataset;
+  if (d.action === "copy") {
+    if (!navigator.clipboard) {
+      b.textContent = "Copy the address from the browser";
       return;
     }
+    navigator.clipboard
+      ?.writeText(location.href)
+      .then(() => (b.textContent = "Link copied"))
+      .catch(() => (b.textContent = "Copy the address from the browser"));
+    return;
+  }
+  if (d.action === "retry") {
     render();
-  } else if (action === "model-details" && model) {
-    openModelDetails(model);
-  } else if (action === "result-details" && model && task) {
-    const result = resultFor(model, task.id);
-    if (result) openResultDetails(model, task, result);
-  } else if (action === "task-details" && task) {
-    openTaskDetails(task);
-  } else if (action === "copy-link") {
-    navigator.clipboard?.writeText(location.href).then(() => {
-      actionTarget.textContent = "Copied";
-      setTimeout(() => { actionTarget.textContent = "Copy share link"; }, 1200);
+    return;
+  }
+  if (d.open != null) {
+    if (!dlg.open) focusBefore = b;
+    set({ run: d.open, detail: d.task }, dlg.open);
+    panel();
+  } else if (d.action === "close") closePanel();
+  else if (d.sort) {
+    set({
+      sort: d.sort,
+      dir:
+        sort === d.sort
+          ? -dir
+          : ["score", "first"].includes(d.sort) || (matrix.includes(d.sort) && met === "pass")
+            ? -1
+            : 1,
     });
+    render();
+  } else if (d.action === "filters") {
+    set({ filters: get("filters") ? "" : "1" }, true);
+    render();
+  } else if (d.clear || d.action === "clear") {
+    set(d.clear ? { [d.clear]: null } : emptyFilters, true);
+    render();
   }
-}
-
-function closeDialog() {
-  if (elements.dialog.open) elements.dialog.close();
-  history.replaceState(null, "", `${location.pathname}${location.search}`);
-}
-
-function openFromHash() {
-  if (!state.data || !location.hash) return;
-  const params = new URLSearchParams(location.hash.slice(1));
-  const modelId = params.get("result") || params.get("model");
-  const taskId = params.get("task");
-  const model = modelId ? findModel(modelId) : null;
-  const task = taskId ? findTask(taskId) : null;
-  if (params.has("result") && model && task) {
-    const result = resultFor(model, task.id);
-    if (result) openResultDetails(model, task, result, false);
-  } else if (params.has("model") && model) openModelDetails(model, false);
-  else if (task) openTaskDetails(task, false);
-}
-
-function bindEvents() {
-  const inputMap = [
-    [elements.search, "search", "input"],
-    [elements.model, "model", "change"],
-    [elements.quant, "quant", "change"],
-    [elements.profile, "profile", "change"],
-    [elements.tag, "tag", "change"],
-    [elements.platform, "platform", "change"],
-    [elements.engine, "engine", "change"],
-    [elements.backend, "backend", "change"],
-    [elements.status, "status", "change"],
-    [elements.difficulty, "difficulty", "change"],
-    [elements.sort, "sort", "change"],
-  ];
-  for (const [element, key, event] of inputMap) {
-    element.addEventListener(event, () => {
-      state.filters[key] = element.value;
-      render();
-    });
-  }
-
-  document.querySelector("#reset-filters").addEventListener("click", () => {
-    Object.assign(state.filters, { search: "", model: "", quant: "", profile: "", tag: "", platform: "", engine: "", backend: "", status: "", difficulty: "", sort: "task" });
-    for (const [element, key] of inputMap) element.value = state.filters[key];
+});
+document.addEventListener("input", (e) => {
+  const k = e.target.dataset.field;
+  if (!k) return;
+  set({ [k]: e.target.value }, true);
+  if (k === "metric" || k === "task") {
+    if (k === "metric" && (sort === "metric" || matrix.includes(sort)))
+      set({ dir: e.target.value === "pass" ? -1 : 1 }, true);
     render();
-  });
-  document.querySelector("#select-all-models").addEventListener("click", () => {
-    state.selectedModels.clear();
-    visibleModels().slice(0, 4).forEach((model) => state.selectedModels.add(model.id));
-    render();
-  });
-  document.querySelector("#clear-models").addEventListener("click", () => {
-    state.selectedModels.clear();
-    render();
-  });
-  document.querySelector("#close-dialog").addEventListener("click", closeDialog);
-  elements.dialog.addEventListener("close", () => {
-    if (location.hash) history.replaceState(null, "", `${location.pathname}${location.search}`);
-  });
-  elements.modelGrid.addEventListener("click", (event) => handleAction(event.target));
-  elements.matrix.addEventListener("click", (event) => handleAction(event.target));
-  elements.dialogContent.addEventListener("click", (event) => handleAction(event.target));
-  window.addEventListener("hashchange", openFromHash);
+  } else draw();
+});
+dlg.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  closePanel();
+});
+dlg.addEventListener("click", (e) => {
+  if (e.target === dlg && e.clientX < dlg.getBoundingClientRect().left) closePanel();
+});
+const tip = $("#tip");
+function hover(e) {
+  const t = e.target.closest("[data-tip]");
+  if (!t || dlg.open || e.pointerType === "touch") return;
+  tip.textContent = t.dataset.tip;
+  tip.hidden = false;
+  const box = t.getBoundingClientRect();
+  tip.style.left = Math.max(5, Math.min(innerWidth - tip.offsetWidth - 6, box.left)) + "px";
+  tip.style.top = (box.top < 70 ? box.bottom + 6 : box.top - tip.offsetHeight - 4) + "px";
 }
-
-async function initialize() {
-  try {
-    const response = await fetch("data.json", { cache: "no-cache" });
-    if (!response.ok) throw new Error(`HTTP ${response.status} while loading data.json`);
-    state.data = await response.json();
-    state.data.models.slice(0, 4).forEach((model) => state.selectedModels.add(model.id));
-    renderIntro();
-    renderFilters();
-    bindEvents();
-    render();
-    elements.loading.hidden = true;
-    elements.content.hidden = false;
-    openFromHash();
-  } catch (error) {
-    elements.loading.hidden = true;
-    elements.error.hidden = false;
-    elements.error.textContent = `Could not load benchmark data: ${error.message}. Serve docs/ through a local HTTP server rather than opening index.html directly.`;
-  }
-}
-
-initialize();
+for (const ev of ["pointerover", "focusin"]) document.addEventListener(ev, hover);
+for (const ev of ["pointerout", "focusout", "scroll", "click"])
+  document.addEventListener(ev, () => (tip.hidden = true));
+document.addEventListener("keydown", (e) => {
+  const mark = e.target.closest(".mark");
+  if (!mark || !["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+  e.preventDefault();
+  const marks = [...mark.parentElement.children];
+  const i = marks.indexOf(mark);
+  const next = marks[{ ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: marks.length - 1 }[e.key]];
+  if (!next) return;
+  mark.tabIndex = -1;
+  next.tabIndex = 0;
+  next.focus();
+});
+window.addEventListener("hashchange", render);
+render();
