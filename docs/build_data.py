@@ -152,6 +152,7 @@ def build_attempt(
     result_dir: Path,
     attempt: dict,
     repository: str,
+    previous: dict | None = None,
 ) -> dict:
     harbor_paths = attempt.get("harbor_paths") or {}
     evidence_path = resolve_job_evidence(repo_root, harbor_paths.get("verifier_output"))
@@ -160,7 +161,7 @@ def build_attempt(
     transcript = attempt.get("transcript")
     transcript_path = result_dir / transcript if transcript else None
 
-    return {
+    record = {
         "number": attempt.get("attempt"),
         "trialName": attempt.get("trial_name"),
         "passed": bool(attempt.get("passed")),
@@ -187,6 +188,17 @@ def build_attempt(
         if transcript_path and transcript_path.is_file()
         else None,
     }
+    # Harbor logs are local to the machine that ran the trial. Never carry
+    # evidence across retries, changed transcripts, outcomes or measurements.
+    if (
+        previous and record["trialName"] and not evidence
+        and (evidence_path is None or not evidence_path.is_file())
+        and previous.get("evidence")
+        and all(previous.get(k) == v for k, v in record.items() if k not in {"reason", "evidence"})
+    ):
+        record["evidence"] = previous["evidence"]
+        _, record["reason"] = classify_attempt(attempt, record["evidence"])
+    return record
 
 
 def result_record(
@@ -194,10 +206,12 @@ def result_record(
     result_dir: Path,
     result_path: Path,
     repository: str,
+    previous: dict | None = None,
 ) -> dict:
     result = read_json(result_path)
+    saved = (previous or {}).get(result["task"], {})
     attempts = [
-        build_attempt(repo_root, result_dir, attempt, repository)
+        build_attempt(repo_root, result_dir, attempt, repository, saved.get(attempt.get("attempt")))
         for attempt in result.get("attempts", [])
     ]
     passed = bool(result.get("passed"))
@@ -246,6 +260,7 @@ def model_record(
     result_dir: Path,
     repository: str,
     selected_tasks: set[str] | None = None,
+    previous: dict | None = None,
 ) -> dict:
     summary = read_json(result_dir / "summary.json")
     run_meta_path = result_dir / "run-meta.json"
@@ -259,7 +274,7 @@ def model_record(
     for filename in summary.get("results", []):
         path = result_dir / filename
         if path.is_file():
-            record = result_record(repo_root, result_dir, path, repository)
+            record = result_record(repo_root, result_dir, path, repository, previous)
             if selected_tasks is None or record["taskId"] in selected_tasks:
                 results.append(record)
 
@@ -360,6 +375,9 @@ def build_dataset(
     repository: str,
     suite_value: str | Path | None = DEFAULT_DOCS_SUITE,
     tier: str = "full",
+    *,
+    indexed_only: bool = False,
+    evidence_from: Path | None = None,
 ) -> dict:
     suite = (
         SuiteManifest.load(docs_suite_path(repo_root, suite_value))
@@ -393,13 +411,38 @@ def build_dataset(
         result_root = repo_root / "results"
         benchmark_name = "Terminal Bench Mini"
     result_dirs = sorted(result_root.glob("*/*_results"))
+    if indexed_only:
+        index = read_json(result_root / "index.json")
+        if index["suite"] != identity:
+            raise ValueError("Result index does not match the selected suite")
+        allowed = {row["result_directory"] for row in index["models"]}
+        result_dirs = [d for d in result_dirs if d.relative_to(result_root).as_posix() in allowed]
+        if len(result_dirs) != len(index["models"]) or any(
+            not (d / "summary.json").is_file() for d in result_dirs
+        ):
+            raise ValueError("Missing or duplicate indexed results")
+    saved = {}
+    for source in (evidence_from, repo_root / "docs" / "data.json"):
+        if source is None or not source.is_file():
+            continue
+        prior = read_json(source)
+        if prior.get("repository") != repository or prior.get("benchmark", {}).get("suite") != identity:
+            continue
+        for model in prior["models"]:
+            for result in model["results"]:
+                for attempt in result["attempts"]:
+                    if attempt.get("evidence"):
+                        saved.setdefault(model["id"], {}).setdefault(result["taskId"], {})[
+                            attempt["number"]
+                        ] = attempt
     models = []
     selected_task_ids = set(task_ids)
     for result_dir in result_dirs:
         if not (result_dir / "summary.json").is_file():
             continue
         model = model_record(
-            repo_root, result_dir, repository, selected_tasks=selected_task_ids
+            repo_root, result_dir, repository, selected_tasks=selected_task_ids,
+            previous=saved.get(result_dir.relative_to(repo_root).as_posix()),
         )
         if model["totalTasks"]:
             models.append(model)
@@ -433,6 +476,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--indexed-only", action="store_true", help="Include only runs in the suite index.")
+    parser.add_argument("--evidence-from", type=Path, help="Additional dashboard with matching verifier excerpts.")
     parser.add_argument("--repository", default="kyuz0/terminal-bench-mini")
     parser.add_argument(
         "--suite",
@@ -447,7 +492,10 @@ def main() -> None:
     args = parse_args()
     repo_root = args.repo_root.resolve()
     output = args.output or repo_root / "docs" / "data.json"
-    payload = build_dataset(repo_root, args.repository, args.suite, args.tier)
+    if args.evidence_from and not args.evidence_from.is_file():
+        raise SystemExit(f"Missing evidence dataset: {args.evidence_from}")
+    payload = build_dataset(repo_root, args.repository, args.suite, args.tier,
+                            indexed_only=args.indexed_only, evidence_from=args.evidence_from)
     output.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     print(
         f"Wrote {output} with {len(payload['models'])} model runs "

@@ -23,6 +23,14 @@ change:
 python3 docs/build_data.py
 ```
 
+For a release with local experiments in the same checkout, use
+`python3 docs/build_data.py --indexed-only` after building the suite index
+with the published directory set. The explorer then includes only those runs.
+When a verifier log is unavailable, the builder keeps previously published
+excerpts for matching attempts. Use `--evidence-from path/to/data.json` to
+include excerpts from the machine that ran a new evaluation. A local log
+takes precedence. Neither dashboard supplies scores.
+
 The no-argument form selects Core-19 and its 19-task denominator. Finished
 Mini-20 results have been normalized to the 19 retained tasks so every model in
 the viewer uses the same Core-19 denominator.

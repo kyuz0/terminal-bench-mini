@@ -7,6 +7,26 @@ import results
 
 
 class ResultsTests(unittest.TestCase):
+    def test_publication_index_uses_only_selected_exports_without_rewriting_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            platform = root / "example"
+            platform.mkdir()
+            results.write_json(platform / "platform.json", {"id": "example"})
+            for name in ("published_results", "local_results"):
+                folder = platform / name
+                folder.mkdir()
+                results.write_json(folder / "run-meta.json", {"model": {"id": name}})
+                results.write_json(folder / "summary.json", {"generated_at": "original"})
+            selected = {Path("example/published_results")}
+            index = results.rebuild_index(root, published_dirs=selected)
+            self.assertEqual([row["id"] for row in index["models"]], ["example::published_results"])
+            self.assertEqual(results.read_json(platform / "published_results/summary.json"),
+                             {"generated_at": "original"})
+            with self.assertRaisesRegex(ValueError, "Missing exported results"):
+                results.rebuild_index(root, published_dirs={Path("example/missing_results")})
+            self.assertEqual(results.read_json(root / "index.json"), index)
+
     def test_empty_index_rebuild_does_not_create_a_suite_catalog(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -472,8 +472,14 @@ def summarize_model_dir(model_dir: Path, run_meta: dict[str, Any]) -> dict[str, 
 
 
 def rebuild_index(
-    results_root: Path, *, suite: dict[str, Any] | None = None
+    results_root: Path, *, suite: dict[str, Any] | None = None,
+    published_dirs: set[Path] | None = None,
 ) -> dict[str, Any]:
+    """Index all local exports, or a specific set of already exported results.
+
+    A publication reads the selected summaries without rewriting other runs.
+    Paths in published_dirs are relative to the suite namespace.
+    """
     suite_path = results_root / "suite.json"
     if suite_path.is_file():
         recorded_suite = metadata_suite({"suite": read_json(suite_path)})
@@ -489,8 +495,12 @@ def rebuild_index(
             if not platform_path.is_file():
                 continue
             platform = read_json(platform_path)
-            platforms.append(platform)
+            if published_dirs is None or any(p.parent == platform_dir.relative_to(results_root)
+                                             for p in published_dirs):
+                platforms.append(platform)
             for model_dir in sorted(platform_dir.glob("*_results")):
+                if published_dirs is not None and model_dir.relative_to(results_root) not in published_dirs:
+                    continue
                 meta_path = model_dir / "run-meta.json"
                 if not meta_path.is_file():
                     continue
@@ -500,7 +510,8 @@ def rebuild_index(
                     raise ValueError(
                         f"Result metadata suite does not match its index scope: {meta_path}"
                     )
-                summary = summarize_model_dir(model_dir, meta)
+                summary = (summarize_model_dir(model_dir, meta) if published_dirs is None
+                           else read_json(model_dir / "summary.json"))
                 model_key = f"{platform['id']}::{meta['model']['id']}"
                 identity_tag = meta.get("result_tag") or metadata_quant(meta)
                 if identity_tag:
@@ -531,6 +542,8 @@ def rebuild_index(
                             "result": relative_to_repo(result_path, results_root),
                             "transcript": result.get("transcript"),
                         }
+    if published_dirs is not None and len(models) != len(published_dirs):
+        raise ValueError("Missing exported results in publication set")
     models.sort(key=lambda row: (-float(row.get("pass_rate") or 0), row["id"]))
     index = {
         "schema_version": SCHEMA_VERSION,

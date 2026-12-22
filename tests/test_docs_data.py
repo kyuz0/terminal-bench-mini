@@ -13,6 +13,27 @@ SPEC.loader.exec_module(build_data)
 
 
 class DocsDataTests(unittest.TestCase):
+    def test_missing_log_reuses_only_the_same_verified_attempt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "test-stdout.txt"
+            trial = {"attempt": 1, "trial_name": "sample__one", "reward": 0,
+                     "harbor_paths": {"verifier_output": str(log)}}
+
+            def build(saved=None, **changes):
+                return build_data.build_attempt(root, root, {**trial, **changes}, "owner/repo", saved)
+
+            log.write_text("E   AssertionError: missing row\n")
+            saved = build()
+            self.assertEqual(saved["evidence"], ["AssertionError: missing row"])
+            log.unlink()
+            self.assertEqual(build(saved), saved)
+            for changes in ({"trial_name": "sample__new"}, {"attempt": 2},
+                            {"reward": 1}, {"duration_ms": 300}):
+                self.assertEqual(build(saved, **changes)["evidence"], [])
+            log.write_text("E   AssertionError: updated output\n")
+            self.assertEqual(build(saved)["reason"], "AssertionError: updated output")
+
     def test_time_estimates_accept_minutes_or_v4_hours(self):
         self.assertEqual(
             build_data.estimate_minutes({"expert_time_estimate_min": 45}, "expert"),
